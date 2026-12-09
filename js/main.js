@@ -1,245 +1,97 @@
 const nav = document.getElementById("nav");
-const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 8);
-onScroll();
-window.addEventListener("scroll", onScroll, { passive: true });
-
-const revealObserver = new IntersectionObserver(
-  (entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const delay = Number(entry.target.dataset.delay || 0);
-      entry.target.style.transitionDelay = delay + "ms";
-      entry.target.classList.add("in");
-      entry.target.addEventListener(
-        "transitionend",
-        () => (entry.target.style.transitionDelay = ""),
-        { once: true }
-      );
-      revealObserver.unobserve(entry.target);
-    }
-  },
-  { threshold: 0.12, rootMargin: "0px 0px -6% 0px" }
-);
-document.querySelectorAll(".reveal").forEach((el) => revealObserver.observe(el));
-
 const links = document.querySelectorAll(".nav-links a[data-nav]");
-const sectionObserver = new IntersectionObserver(
-  (entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      links.forEach((link) =>
-        link.classList.toggle("active", link.dataset.nav === entry.target.id)
-      );
+const menuToggle = document.getElementById("menuToggle");
+
+const closeMenu = () => {
+  if (!menuToggle || !nav) return;
+  nav.classList.remove("menu-open");
+  menuToggle.setAttribute("aria-expanded", "false");
+  menuToggle.setAttribute("aria-label", "Open section menu");
+};
+
+if (menuToggle && nav) {
+  menuToggle.addEventListener("click", () => {
+    const isOpen = menuToggle.getAttribute("aria-expanded") !== "true";
+    nav.classList.toggle("menu-open", isOpen);
+    menuToggle.setAttribute("aria-expanded", String(isOpen));
+    menuToggle.setAttribute("aria-label", isOpen ? "Close section menu" : "Open section menu");
+  });
+  links.forEach((link) => link.addEventListener("click", closeMenu));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeMenu();
+  });
+  document.addEventListener("click", (event) => {
+    if (nav.classList.contains("menu-open") && !nav.contains(event.target)) closeMenu();
+  });
+  window.matchMedia("(min-width: 861px)").addEventListener("change", (event) => {
+    if (event.matches) closeMenu();
+  });
+}
+
+const updateActiveSection = () => {
+  let activeSection = "";
+  const offset = nav ? nav.offsetHeight + 48 : 100;
+  links.forEach((link) => {
+    const section = document.getElementById(link.dataset.nav);
+    if (section && section.getBoundingClientRect().top <= offset) {
+      activeSection = section.id;
     }
-  },
-  { rootMargin: "-45% 0px -50% 0px" }
-);
-links.forEach((link) => {
-  const section = document.getElementById(link.dataset.nav);
-  if (section) sectionObserver.observe(section);
-});
+  });
+  links.forEach((link) =>
+    link.classList.toggle("active", link.dataset.nav === activeSection)
+  );
+};
+updateActiveSection();
+window.addEventListener("scroll", updateActiveSection, { passive: true });
 
 document.getElementById("year").textContent = new Date().getFullYear();
 
-document.querySelectorAll(".marquee-track").forEach((track) => {
-  const group = track.querySelector(".marquee-group");
-  const items = [...group.children];
-  while (group.scrollWidth < Math.max(screen.width, innerWidth) * 1.1) {
-    items.forEach((item) => {
-      const copy = item.cloneNode(true);
-      copy.setAttribute("aria-hidden", "true");
-      group.appendChild(copy);
+const fillLoopTrack = (track, groupSelector) => {
+  const firstGroup = track.querySelector(groupSelector);
+  if (!firstGroup) return;
+  if (!track.dataset.baseHtml) {
+    track.dataset.baseHtml = firstGroup.innerHTML;
+  }
+  const minHalfWidth = Math.max(screen.width, window.innerWidth, 1600) * 1.15;
+  while (firstGroup.scrollWidth < minHalfWidth) {
+    const temp = document.createElement("div");
+    temp.innerHTML = track.dataset.baseHtml;
+    [...temp.children].forEach((node) => {
+      node.setAttribute("aria-hidden", "true");
+      firstGroup.appendChild(node);
     });
   }
-  const clone = group.cloneNode(true);
+  const existingClone = track.querySelector(`${groupSelector}[data-loop-clone="true"]`);
+  if (existingClone) existingClone.remove();
+  const clone = firstGroup.cloneNode(true);
+  clone.dataset.loopClone = "true";
   clone.setAttribute("aria-hidden", "true");
   track.appendChild(clone);
-});
+};
+
+const syncLoopTracks = () => {
+  const deg = -Math.min(1.45, 2000 / Math.max(window.innerWidth, 1200));
+  document.documentElement.style.setProperty("--band-deg", `${deg.toFixed(3)}deg`);
+  document.querySelectorAll(".marquee-track").forEach((t) => fillLoopTrack(t, ".marquee-group"));
+  document.querySelectorAll(".hero-band .track").forEach((t) => {
+    const extra = t.querySelectorAll(".band-group");
+    for (let i = 1; i < extra.length; i++) {
+      if (!extra[i].dataset.loopClone) extra[i].remove();
+    }
+    fillLoopTrack(t, ".band-group");
+  });
+};
+syncLoopTracks();
+window.addEventListener("resize", syncLoopTracks, { passive: true });
 
 const root = document.documentElement;
 const toggle = document.getElementById("themeToggle");
 const soundToggle = document.getElementById("soundToggle");
-const scrollProgress = document.getElementById("scrollProgress");
 
-/* Ambient Audio Engine (Synthesized Web Audio API Bubble & Haptic Sounds) */
-class AmbientAudioEngine {
-  constructor() {
-    this.ctx = null;
-    this.muted = localStorage.getItem("sound_muted") === "true";
-    this.ready = false;
-    this.master = null;
-  }
-  async unlock() {
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) this.ctx = new AudioCtx();
-    }
-    if (!this.ctx) return false;
+const audio={playBubble(){},playScrollTick(){},playHoverPop(){},playToggle(){}};
 
-    if (!this.master) {
-      this.master = this.ctx.createGain();
-      this.master.gain.value = 1;
-      this.master.connect(this.ctx.destination);
-    }
-    if (this.ctx.state === "suspended") {
-      await this.ctx.resume();
-    }
-    this.ready = this.ctx.state === "running";
-    return this.ready;
-  }
-  canPlay() {
-    return !this.muted && this.ready && this.ctx && this.master && !document.hidden;
-  }
-  // Gentle water bubble pop for hover
-  playHoverPop(pitch = 1) {
-    if (!this.canPlay()) return;
-    try {
-      const t = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = "sine";
-      const base = 480 * pitch;
-      osc.frequency.setValueAtTime(base, t);
-      osc.frequency.exponentialRampToValueAtTime(base * 1.85, t + 0.035);
-
-      gain.gain.setValueAtTime(0.085, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
-
-      osc.connect(gain);
-      gain.connect(this.master);
-
-      osc.start(t);
-      osc.stop(t + 0.07);
-    } catch (_) {}
-  }
-  // Rich tactile bubble pop for clicks
-  playBubble(pitch = 1, volume = 0.14) {
-    if (!this.canPlay()) return;
-    try {
-      const t = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = "sine";
-      const baseFreq = 420 * pitch;
-      osc.frequency.setValueAtTime(baseFreq, t);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 2.2, t + 0.04);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.7, t + 0.07);
-
-      gain.gain.setValueAtTime(volume, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
-
-      osc.connect(gain);
-      gain.connect(this.master);
-
-      osc.start(t);
-      osc.stop(t + 0.085);
-    } catch (_) {}
-  }
-  playToggle(isDark) {
-    if (!this.canPlay()) return;
-    try {
-      const t = this.ctx.currentTime;
-      const freqs = isDark ? [520, 680] : [680, 880];
-      freqs.forEach((freq, i) => {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, t + i * 0.045);
-
-      gain.gain.setValueAtTime(0.1, t + i * 0.045);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.045 + 0.1);
-
-        osc.connect(gain);
-        gain.connect(this.master);
-
-        osc.start(t + i * 0.045);
-        osc.stop(t + i * 0.045 + 0.11);
-      });
-    } catch (_) {}
-  }
-  // Delicate iOS-style haptic scroll tick (subtle, soft tactile click)
-  playScrollTick(direction = 1) {
-    if (!this.canPlay()) return;
-    try {
-      const t = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = "sine";
-      const base = direction > 0 ? 560 : 640;
-      osc.frequency.setValueAtTime(base, t);
-      osc.frequency.exponentialRampToValueAtTime(base * 0.45, t + 0.022);
-
-      // Very gentle, whisper-soft Apple haptic volume
-      gain.gain.setValueAtTime(0.038, t);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.025);
-
-      osc.connect(gain);
-      gain.connect(this.master);
-
-      osc.start(t);
-      osc.stop(t + 0.028);
-    } catch (_) {}
-  }
-  toggle() {
-    this.muted = !this.muted;
-    localStorage.setItem("sound_muted", String(this.muted));
-    return this.muted;
-  }
-}
-
-const audio = new AmbientAudioEngine();
-
-// Browsers only allow sound after a real gesture.  Unlock once, silently, so
-// the next scroll/hover can feel immediate instead of being blocked.
-let hasPrimedInteraction = false;
-let suppressNextClickBubble = false;
-const unlockAudio = (event) => {
-  const isGesture = event?.type === "pointerdown" || event?.type === "keydown" || event?.type === "click";
-  const interactive = event?.target?.closest?.("a, button, .card, .tool, .chip");
-  const isFirstInteraction = !hasPrimedInteraction;
-  hasPrimedInteraction = true;
-
-  audio.unlock()
-    .then(() => {
-      if (isFirstInteraction && isGesture && interactive) {
-        audio.playBubble(0.78, 0.12);
-        suppressNextClickBubble = true;
-      }
-    })
-    .catch(() => {});
-
-  window.removeEventListener("pointerdown", unlockAudio);
-  window.removeEventListener("keydown", unlockAudio);
-  window.removeEventListener("wheel", unlockAudio);
-  window.removeEventListener("touchstart", unlockAudio);
-  window.removeEventListener("pointermove", unlockAudio);
-};
-["pointerdown", "keydown", "wheel", "touchstart", "pointermove"].forEach((evt) => {
-  window.addEventListener(evt, unlockAudio, { passive: true, once: true });
-});
-
-/* Sync sound toggle button state */
-const syncSoundToggle = () => {
-  if (!soundToggle) return;
-  soundToggle.classList.toggle("muted", audio.muted);
-  soundToggle.setAttribute("aria-label", audio.muted ? "Unmute sounds" : "Mute sounds");
-  soundToggle.setAttribute("aria-pressed", String(!audio.muted));
-};
-syncSoundToggle();
-
-if (soundToggle) {
-  soundToggle.addEventListener("click", () => {
-    const isMuted = audio.toggle();
-    syncSoundToggle();
-    if (!isMuted) audio.unlock().then(() => audio.playBubble(1.2, 0.16));
-  });
-}
-
-/* Floating micro-bubble particles */
 function spawnBubble(x, y) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const b = document.createElement("div");
   b.className = "micro-bubble";
   const size = Math.floor(12 + Math.random() * 14);
@@ -251,62 +103,37 @@ function spawnBubble(x, y) {
   setTimeout(() => b.remove(), 750);
 }
 
-/* Scroll handling: progress bar + delicate iOS haptic scroll ticks */
 let lastScrollSoundY = window.scrollY;
 let lastScrollSoundTime = 0;
-
 window.addEventListener("scroll", () => {
   const currentY = window.scrollY;
-  if (scrollProgress) {
-    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-    const progress = maxScroll > 0 ? (currentY / maxScroll) * 100 : 0;
-    scrollProgress.style.width = progress + "%";
-  }
-
-  // Delicate Apple-style scroll haptic sound
   const delta = Math.abs(currentY - lastScrollSoundY);
   const now = performance.now();
   if (delta >= 65 && now - lastScrollSoundTime > 65) {
-    const direction = currentY >= lastScrollSoundY ? 1 : -1;
-    audio.playScrollTick(direction);
+    audio.playScrollTick(currentY >= lastScrollSoundY ? 1 : -1);
     lastScrollSoundY = currentY;
     lastScrollSoundTime = now;
   }
 }, { passive: true });
 
-/* Hover Bubble Sound Feedback across interactive items */
 let lastHoverTime = 0;
 let hoverToneIndex = 0;
-
 document.addEventListener("pointerover", (e) => {
   if (e.pointerType && e.pointerType !== "mouse") return;
-  const target = e.target.closest("a, button, .card, .tool, .chip, .client");
-  if (!target) return;
-  if (target.dataset.hoverActive === "true") return;
+  const target = e.target.closest("a, button, .card, .tool, .chips span, .client");
+  if (!target || target.dataset.hoverActive === "true") return;
   target.dataset.hoverActive = "true";
   target.addEventListener("mouseleave", () => { target.dataset.hoverActive = "false"; }, { once: true });
-
   const now = performance.now();
   if (now - lastHoverTime > 50) {
     hoverToneIndex = (hoverToneIndex + 1) % 6;
-    const pitch = 0.9 + hoverToneIndex * 0.08;
-    audio.playHoverPop(pitch);
+    audio.playHoverPop(0.9 + hoverToneIndex * 0.08);
     lastHoverTime = now;
   }
 }, { passive: true });
 
-/* Apple VisionOS Dynamic Card Spotlight Highlight */
-document.querySelectorAll(".card").forEach((card) => {
-  card.addEventListener("pointermove", (e) => {
-    const rect = card.getBoundingClientRect();
-    card.style.setProperty("--mouse-x", (e.clientX - rect.left) + "px");
-    card.style.setProperty("--mouse-y", (e.clientY - rect.top) + "px");
-  }, { passive: true });
-});
-
-/* Interactive click feedback (bubbles + sound) */
 window.addEventListener("click", (e) => {
-  const isInteractive = e.target.closest("a, button, .card, .tool, .chip");
+  const isInteractive = e.target.closest("a, button, .card, .tool, .chips span");
   if (isInteractive) {
     spawnBubble(e.clientX, e.clientY);
     if (suppressNextClickBubble) {
@@ -317,7 +144,6 @@ window.addEventListener("click", (e) => {
   }
 }, { passive: true });
 
-/* Theme toggle */
 const syncToggle = () => {
   const next = root.dataset.theme === "dark" ? "light" : "dark";
   toggle.setAttribute("aria-label", `Switch to ${next} mode`);
@@ -331,81 +157,56 @@ toggle.addEventListener("click", () => {
   audio.playToggle(willBeDark);
 });
 
-/* Neural-node canvas — hero left diagonal area */
-(function initNeuralCanvas() {
-  const canvas = document.getElementById("neuralCanvas");
-  const wrapper = document.getElementById("heroNeural");
-  if (!canvas || !wrapper) return;
+(function(){
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(reduce || !("IntersectionObserver" in window)) return;
+  document.documentElement.classList.add("js-rv");
 
-  const ctx = canvas.getContext("2d");
-  const MAX_DIST = 160;
-  const NODE_COUNT = 55;
-  let W, H, nodes;
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".card"));
+  var panels = Array.prototype.slice.call(document.querySelectorAll(".panel"));
+  var groups = new Map();
+  cards.forEach(function(c){
+    var p = c.parentElement; if(!groups.has(p)) groups.set(p, []); groups.get(p).push(c);
+  });
+  groups.forEach(function(list){
+    list.forEach(function(c,i){
+      c.classList.add("rv");
+      c.style.setProperty("--d", (i*110)+"ms");
+      c.style.setProperty("--r", (i%2===0 ? -7 : 7)+"deg");
+      c.style.setProperty("--x", (i%2===0 ? -34 : 34)+"px");
+    });
+  });
+  panels.forEach(function(p){ p.classList.add("rv"); });
 
-  function getColor(alpha) {
-    const dark = root.dataset.theme === "dark";
-    return dark
-      ? "rgba(255,255,255," + alpha + ")"
-      : "rgba(0,0,0," + alpha + ")";
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.isIntersecting){ e.target.classList.add("rv-in"); io.unobserve(e.target); }
+    });
+  }, {threshold:0.18, rootMargin:"0px 0px -6% 0px"});
+  cards.concat(panels).forEach(function(el){ io.observe(el); });
+
+  /* 3D tilt + glare (mouse only) */
+  if(window.matchMedia("(pointer:fine)").matches){
+    cards.forEach(function(c){
+      c.addEventListener("pointermove", function(ev){
+        var r = c.getBoundingClientRect();
+        var px = (ev.clientX - r.left)/r.width, py = (ev.clientY - r.top)/r.height;
+        c.style.setProperty("--ry", ((px-.5)*10).toFixed(2)+"deg");
+        c.style.setProperty("--rx", ((.5-py)*8).toFixed(2)+"deg");
+        c.style.setProperty("--mx", (px*100).toFixed(1)+"%");
+        c.style.setProperty("--my", (py*100).toFixed(1)+"%");
+      });
+      c.addEventListener("pointerleave", function(){
+        c.style.setProperty("--rx","0deg"); c.style.setProperty("--ry","0deg");
+      });
+    });
   }
-
-  function resize() {
-    W = canvas.width = wrapper.offsetWidth;
-    H = canvas.height = wrapper.offsetHeight;
-  }
-
-  function initNodes() {
-    nodes = Array.from({ length: NODE_COUNT }, () => ({
-      x: Math.random() * W * 0.52,
-      y: Math.random() * H,
-      vx: (Math.random() - 0.5) * 0.45,
-      vy: (Math.random() - 0.5) * 0.45,
-      r: 1.5 + Math.random() * 2,
-    }));
-  }
-
-  function draw() {
-    ctx.clearRect(0, 0, W, H);
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      a.x += a.vx;
-      a.y += a.vy;
-      if (a.x < 0 || a.x > W * 0.52) a.vx *= -1;
-      if (a.y < 0 || a.y > H) a.vy *= -1;
-
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        const dx = a.x - b.x, dy = a.y - b.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < MAX_DIST) {
-          const alpha = (1 - dist / MAX_DIST) * 0.28;
-          const xFade = 1 - Math.max(0, (a.x - W * 0.28) / (W * 0.24));
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.strokeStyle = getColor(alpha * xFade);
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-        }
-      }
-
-      const xFade = 1 - Math.max(0, (a.x - W * 0.28) / (W * 0.24));
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
-      ctx.fillStyle = getColor(0.65 * xFade);
-      ctx.fill();
-    }
-    requestAnimationFrame(draw);
-  }
-
-  function start() {
-    resize();
-    initNodes();
-    wrapper.classList.add("in");
-    draw();
-  }
-
-  window.addEventListener("resize", () => { resize(); initNodes(); });
-  setTimeout(start, 600);
 })();
 
+(function(){var s=document.getElementById("bci");if(!s)return;
+function go(t){var f=document.getElementById("fig-"+t);if(!f)return;f.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"center"});
+f.classList.add("flash","open");setTimeout(function(){f.classList.remove("flash")},1400)}
+s.querySelectorAll(".el").forEach(function(e){e.addEventListener("click",function(){go(e.dataset.tab)});
+e.addEventListener("keydown",function(v){if(v.key==="Enter"||v.key===" "){v.preventDefault();go(e.dataset.tab)}})});
+var d="M0 28";for(var x=0;x<=800;x+=4){var y=28+Math.sin(x*6.2832*6/400)*9+Math.sin(x*6.2832*19/400)*5+Math.sin(x*6.2832*47/400)*3;d+=" L"+x+" "+y.toFixed(1)}
+s.querySelector(".wave path").setAttribute("d",d)})();
