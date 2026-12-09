@@ -333,6 +333,12 @@ ul { list-style: none; margin: 0; padding: 0; }
   pointer-events: none;
 }
 
+@media (min-width:1200px){
+  .hero-body{grid-template-columns:minmax(0,1fr) minmax(380px,620px)}
+  .stage{max-width:620px;align-self:center}
+  .stage-img{inset:auto 0 auto 0;top:0;height:112%;object-fit:contain;object-position:top center}
+}
+
 .hero-band {
   position: absolute;
   z-index: 4;
